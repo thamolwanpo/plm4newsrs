@@ -33,13 +33,14 @@ mkdir -p "$LOG_DIR"
 GLOBAL_LOG="$LOG_DIR/batch_log_$(date +%Y%m%d_%H%M%S).txt"
 
 CONFIGS=(
-    configs/experiments/naml/naml_bert_frozen_politifact.yaml
-    configs/experiments/lstur/lstur_bert_frozen_politifact.yaml
-    configs/experiments/nrms/nrms_bert_frozen_politifact.yaml
+    # configs/experiments/naml/naml_bert_frozen_politifact.yaml
+    # configs/experiments/lstur/lstur_bert_frozen_politifact.yaml
+    # configs/experiments/nrms/nrms_bert_frozen_politifact.yaml
     # configs/experiments/lightgcn/lightgcn_bert_frozen_politifact.yaml
-    # configs/experiments/naml/naml_bert_frozen_gossipcop.yaml
-    # configs/experiments/lstur/lstur_bert_frozen_gossipcop.yaml
-    # configs/experiments/nrms/nrms_bert_frozen_gossipcop.yaml
+    configs/experiments/naml/naml_bert_frozen_gossipcop.yaml
+    configs/experiments/lstur/lstur_bert_frozen_gossipcop.yaml
+    configs/experiments/nrms/nrms_bert_frozen_gossipcop.yaml
+    configs/experiments/lightgcn/lightgcn_bert_frozen_gossipcop.yaml
 )
 
 EXTRA_ARGS=()
