@@ -21,6 +21,7 @@ from src.data.preprocessing import build_user_map, needs_user_map, read_model_cs
 from src.models.registry import get_model, get_model_class
 from src.training.dynamics import TrainingDynamicsTracker
 from src.training.presentation_log import PresentationLogger
+from src.utils.resources import ResourceTracker
 from src.utils.seed import set_seed
 
 
@@ -267,12 +268,39 @@ def train_model(
     print("STARTING TRAINING")
     print("=" * 70)
 
+    resources = ResourceTracker(device).start()
     trainer.fit(lit_model, train_loader, val_loader)
+    res_stats = resources.snapshot(checkpoint_path=last_epoch_checkpoint.checkpoint_path)
 
     print("\n" + "=" * 70)
     print("TRAINING COMPLETE")
     print("=" * 70)
     print(f"✅ Last-epoch model saved: {last_epoch_checkpoint.checkpoint_path}")
+
+    # Computational resource & training cost log
+    train_wall = res_stats.get("wall_seconds")
+    resource_payload = {
+        "model": run_name,
+        "run_name": run_name,
+        "architecture": config.architecture,
+        "model_name": config.model_name,
+        "model_type": config.model_type,
+        "poison_set": getattr(config, "poison_set", None),
+        "flag_level": getattr(config, "flag_level", None),
+        "seed": int(config.seed),
+        "epochs": int(trainer.current_epoch),
+        "selected_epoch": int(trainer.current_epoch),
+        "steps": int(trainer.global_step),
+        "cost_steps": int(trainer.global_step),
+        "cost_train_seconds": train_wall,
+        "total_cost_seconds": train_wall,
+        **res_stats,
+    }
+    res_path = _stage_and_copy(
+        train_resources_path(paths["results_dir"], run_name),
+        lambda target: target.write_text(json.dumps(resource_payload, indent=2)),
+    )
+    print(f"✅ Training resources saved: {res_path}")
 
     # Per-instance loss, C-proxy and EL2N ledgers, keyed by training CSV row
     dynamics_path = _stage_and_copy(
@@ -325,6 +353,11 @@ def training_dynamics_path(results_dir: Path, run_name: str) -> Path:
 def presentation_log_path(results_dir: Path, run_name: str) -> Path:
     """Where the per-presentation training log of a training run is stored."""
     return Path(results_dir) / f"{run_name}_presentation_log.pt"
+
+
+def train_resources_path(results_dir: Path, run_name: str) -> Path:
+    """Where computational resource stats of a training run are stored."""
+    return Path(results_dir) / f"{run_name}_train_resources.json"
 
 
 def is_run_complete(paths: Dict[str, Path], run_name: str) -> bool:

@@ -13,7 +13,8 @@ from tqdm import tqdm
 from configs import ModelConfig
 from src.data.preprocessing import load_news_items, needs_user_map, read_model_csv, to_groups
 from src.models.registry import get_model_class
-from src.training.trainer import user_map_path
+from src.training.trainer import train_resources_path, user_map_path
+from src.utils.resources import ResourceTracker
 from src.utils.seed import set_seed
 
 from .analyzers import ExposureAnalyzer, TruthDecayAnalyzer, FailureAnalyzer
@@ -130,6 +131,7 @@ class ModelEvaluator:
         # (model, benchmark) -> metrics dict / detailed results
         self.evaluation_results: Dict[Tuple[str, str], Dict[str, Any]] = {}
         self.detailed_results: Dict[Tuple[str, str], pd.DataFrame] = {}
+        self.cost_results: Dict[str, Dict[str, Any]] = {}
         self.mia_results: pd.DataFrame = pd.DataFrame()
 
         self._news_items = None
@@ -312,6 +314,7 @@ class ModelEvaluator:
             with open(map_path) as f:
                 user_map = json.load(f)
 
+        eval_resources = ResourceTracker(self.device).start()
         for bench_name, bench_path, filter_set in self.benchmark_plan(run_name, benchmark_files):
             try:
                 self.evaluate_benchmark(
@@ -322,6 +325,27 @@ class ModelEvaluator:
                 import traceback
 
                 traceback.print_exc()
+
+        eval_stats = eval_resources.snapshot(prefix="eval_")
+        base_run, _ = split_epoch(run_name)
+        train_res: Dict[str, Any] = {}
+        for res_candidate in (
+            train_resources_path(self.results_dir, base_run),
+            train_resources_path(self.paths["results_dir"], base_run),
+        ):
+            if res_candidate.exists():
+                try:
+                    train_res = json.loads(res_candidate.read_text())
+                except Exception:
+                    train_res = {}
+                break
+        ckpt_mb = (model_path.stat().st_size / 1024**2) if model_path.exists() else None
+        self.cost_results[run_name] = {
+            **train_res,
+            "model": run_name,
+            "checkpoint_size_mb": train_res.get("checkpoint_size_mb", ckpt_mb),
+            **eval_stats,
+        }
 
         del model
         if torch.cuda.is_available():
@@ -528,6 +552,11 @@ class ModelEvaluator:
         summary_path = self.results_dir / "evaluation_summary.csv"
         summary_df.to_csv(summary_path, index=False)
         print(f"\n✅ Saved summary: {summary_path}")
+        if self.cost_results:
+            cost_df = pd.DataFrame(list(self.cost_results.values()))
+            cost_path = self.results_dir / "cost_summary.csv"
+            cost_df.to_csv(cost_path, index=False)
+            print(f"✅ Saved cost summary: {cost_path}")
         return summary_df
 
     def evaluate_mia(
