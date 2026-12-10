@@ -43,15 +43,20 @@ def load_config(config_path: Union[str, Path]) -> BaseConfig:
     if unknown:
         raise ValueError(f"Unknown config keys in {config_path}: {sorted(unknown)}")
 
-    # Override YAML paths when DRIVE_ROOT is set (e.g. Google Colab + Drive).
-    # Explicit CLI flags (--data-root, --base-dir, --output-dir) still take
-    # precedence because train.py / evaluate.py apply them after load_config().
+    # Override YAML paths when DRIVE_ROOT / LOCAL_DATA_DIR is set (e.g. Google Colab + Drive).
+    # LOCAL_DATA_DIR takes precedence over DRIVE_ROOT for data_root so CSVs can be
+    # read from Colab's local SSD instead of Drive FUSE. Explicit CLI flags
+    # (--data-root, --base-dir, --output-dir) still take precedence because
+    # train.py / evaluate.py apply them after load_config().
     drive_root = os.environ.get("DRIVE_ROOT")
+    local_data_dir = os.environ.get("LOCAL_DATA_DIR")
+    dataset = config_dict.get("dataset", "politifact")
     if drive_root:
         root = Path(drive_root)
-        dataset = config_dict.get("dataset", "politifact")
         config_dict["data_root"] = root / "data" / dataset
         config_dict["base_dir"] = root / "outputs" / dataset
+    if local_data_dir:
+        config_dict["data_root"] = Path(local_data_dir) / dataset
 
     # Convert path strings to Path objects
     for key in ("base_dir", "data_root"):

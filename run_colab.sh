@@ -42,10 +42,14 @@ REMOTE_REPO_DIR="${REMOTE_REPO_DIR:-/content/plm4newsrs}"
 SCRIPT="${SCRIPT:-./train.sh}"
 GPU="${GPU:-T4}"
 HIGH_MEM="${HIGH_MEM:-1}"
-REUSE_SESSION="${REUSE_SESSION:-0}"
+REUSE_SESSION="${REUSE_SESSION:-1}"
 SKIP_MOUNT="${SKIP_MOUNT:-0}"
 STOP_ON_FINISH="${STOP_ON_FINISH:-0}"
 TIMEOUT="${TIMEOUT:-0}"
+STAGE_DATA="${STAGE_DATA:-1}"
+FORCE_STAGE="${FORCE_STAGE:-0}"
+LOCAL_DATA_DIR="${LOCAL_DATA_DIR:-/content/data}"
+TB_LOG_DIR="${TB_LOG_DIR:-/tmp/tb_logs}"
 
 if ! command -v colab >/dev/null 2>&1; then
     echo "ERROR: 'colab' CLI not found." >&2
@@ -84,12 +88,17 @@ PAYLOAD="$(
     CONFIG="${CONFIG:-}" \
     DATA_ROOT="${DATA_ROOT:-}" \
     LOG_DIR="${LOG_DIR:-}" \
+    STAGE_DATA="$STAGE_DATA" \
+    FORCE_STAGE="$FORCE_STAGE" \
+    LOCAL_DATA_DIR="$LOCAL_DATA_DIR" \
+    TB_LOG_DIR="$TB_LOG_DIR" \
     python3 -c '
 import json, os
 keys = [
     "REPO_URL", "BRANCH", "REMOTE_REPO_DIR", "DRIVE_ROOT", "SCRIPT",
     "MODE", "POISON_SETS", "FLAG_LEVELS", "NUM_SEEDS", "CONFIG",
-    "DATA_ROOT", "LOG_DIR",
+    "DATA_ROOT", "LOG_DIR", "STAGE_DATA", "FORCE_STAGE",
+    "LOCAL_DATA_DIR", "TB_LOG_DIR",
 ]
 print(json.dumps({k: os.environ.get(k, "") for k in keys}))
 '
@@ -99,6 +108,7 @@ colab exec -s "$SESSION" --timeout "$TIMEOUT" <<EOF
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -134,9 +144,38 @@ deps = (
 )
 run(f"{shlex.quote(sys.executable)} -m pip install {deps}")
 
+# 3.5. Stage Drive data/ onto Colab's local SSD once per session to avoid Drive FUSE drops/latency
+local_data_dir = cfg.get("LOCAL_DATA_DIR", "")
+stage_data = cfg.get("STAGE_DATA", "1") == "1"
+force_stage = cfg.get("FORCE_STAGE", "0") == "1"
+if stage_data and local_data_dir and not cfg.get("DATA_ROOT"):
+    src_data = os.path.join(drive_root, "data")
+    marker = os.path.join(local_data_dir, ".staged_from")
+    already_staged = (
+        not force_stage
+        and os.path.isfile(marker)
+        and open(marker).read().strip() == src_data
+    )
+    if already_staged:
+        print(f"==> Using previously staged local data at {local_data_dir}", flush=True)
+    else:
+        print(f"==> Staging {src_data} -> {local_data_dir} ...", flush=True)
+        os.makedirs(local_data_dir, exist_ok=True)
+        if shutil.which("rsync"):
+            run(f"rsync -a {shlex.quote(src_data)}/ {shlex.quote(local_data_dir)}/")
+        else:
+            run(f"cp -ru {shlex.quote(src_data)}/. {shlex.quote(local_data_dir)}/")
+        with open(marker, "w") as f:
+            f.write(src_data + "\n")
+
 # 4. Run training script with DRIVE_ROOT and forwarded env vars
 env = os.environ.copy()
 env["DRIVE_ROOT"] = drive_root
+env["PYTHONUNBUFFERED"] = "1"
+if stage_data and local_data_dir and not cfg.get("DATA_ROOT"):
+    env["LOCAL_DATA_DIR"] = local_data_dir
+if cfg.get("TB_LOG_DIR"):
+    env["TB_LOG_DIR"] = cfg["TB_LOG_DIR"]
 for key in ("MODE", "POISON_SETS", "FLAG_LEVELS", "NUM_SEEDS", "CONFIG", "DATA_ROOT", "LOG_DIR"):
     if cfg.get(key):
         env[key] = cfg[key]

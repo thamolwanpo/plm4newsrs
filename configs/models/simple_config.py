@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import os
 from typing import Dict
 from pathlib import Path
 from ..base_config import BaseConfig
@@ -72,12 +73,18 @@ class ModelConfig(BaseConfig):
         """Get all necessary file paths."""
         experiment_dir = self.base_dir / self.experiment_name
         lm_specific_dir = experiment_dir / self.get_lm_folder_name()
+        tb_log_dir = os.environ.get("TB_LOG_DIR")
+        logs_dir = (
+            Path(tb_log_dir) / self.dataset / self.experiment_name / self.get_lm_folder_name()
+            if tb_log_dir
+            else lm_specific_dir / "logs"
+        )
 
         paths = {
             "experiment_dir": experiment_dir,
             "lm_dir": lm_specific_dir,
             "checkpoints_dir": lm_specific_dir / "checkpoints",
-            "logs_dir": lm_specific_dir / "logs",
+            "logs_dir": logs_dir,
             "results_dir": lm_specific_dir / "results",
             "news_items": self.news_items_path,
             "val_csv": self.val_csv,

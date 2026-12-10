@@ -83,6 +83,7 @@ class BaseConfig:
 
     def __post_init__(self):
         drive_root = os.environ.get("DRIVE_ROOT")
+        local_data_dir = os.environ.get("LOCAL_DATA_DIR")
         if self.base_dir is None:
             if drive_root:
                 self.base_dir = Path(drive_root) / "outputs" / self.dataset
@@ -92,7 +93,9 @@ class BaseConfig:
             self.base_dir = Path(self.base_dir)
 
         if self.data_root is None:
-            if drive_root:
+            if local_data_dir:
+                self.data_root = Path(local_data_dir) / self.dataset
+            elif drive_root:
                 self.data_root = Path(drive_root) / "data" / self.dataset
             else:
                 self.data_root = Path(f"data/problem2/{self.dataset}")

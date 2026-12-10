@@ -2,8 +2,10 @@ import copy
 import gc
 import json
 import os
+import shutil
+import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 import torch
 
@@ -22,6 +24,80 @@ from src.training.presentation_log import PresentationLogger
 from src.utils.seed import set_seed
 
 
+class StorageUnavailableError(RuntimeError):
+    """Raised when DRIVE_ROOT or data_root disappears (e.g. Colab Drive FUSE dropped)."""
+
+
+def _assert_storage_available(data_root: Path) -> None:
+    """Fail fast if DRIVE_ROOT or data_root is unreachable instead of silently skipping runs."""
+    drive_root = os.environ.get("DRIVE_ROOT")
+    if drive_root:
+        drive_path = Path(drive_root)
+        try:
+            if not drive_path.is_dir() or not os.listdir(drive_path):
+                raise StorageUnavailableError(
+                    f"DRIVE_ROOT is missing or empty (Google Drive mount dropped?): {drive_path}"
+                )
+        except OSError as exc:
+            raise StorageUnavailableError(
+                f"DRIVE_ROOT is unreadable (Google Drive mount dropped?): {drive_path}: {exc}"
+            ) from exc
+
+    try:
+        if not Path(data_root).is_dir():
+            raise StorageUnavailableError(f"data_root directory is unavailable: {data_root}")
+    except OSError as exc:
+        raise StorageUnavailableError(f"data_root is unreadable: {data_root}: {exc}") from exc
+
+
+def _stage_and_copy(dest: Path, writer: Callable[[Path], None]) -> Path:
+    """Write via a local temp file and sequentially replace dest when DRIVE_ROOT is set.
+
+    Avoids PyTorch zip-writer random/small writes directly over Google Drive FUSE
+    and prevents partial files from being mistaken for completed runs.
+    """
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not os.environ.get("DRIVE_ROOT"):
+        writer(dest)
+        return dest
+
+    fd, tmp_name = tempfile.mkstemp(prefix="plm4newsrs_", suffix=dest.suffix)
+    os.close(fd)
+    local_tmp = Path(tmp_name)
+    remote_tmp = dest.with_name(f".{dest.name}.tmp")
+    try:
+        writer(local_tmp)
+        expected_size = local_tmp.stat().st_size
+        try:
+            with open(local_tmp, "rb") as src_f, open(remote_tmp, "wb") as dst_f:
+                shutil.copyfileobj(src_f, dst_f, length=4 * 1024 * 1024)
+                dst_f.flush()
+                os.fsync(dst_f.fileno())
+            os.replace(remote_tmp, dest)
+            actual_size = dest.stat().st_size
+        except OSError as exc:
+            try:
+                if remote_tmp.exists():
+                    remote_tmp.unlink()
+            except OSError:
+                pass
+            raise StorageUnavailableError(
+                f"Failed to sync {dest} to Google Drive: {exc}"
+            ) from exc
+
+        if actual_size != expected_size:
+            raise StorageUnavailableError(
+                f"Size mismatch after syncing {dest}: expected {expected_size}B, got {actual_size}B"
+            )
+        return dest
+    finally:
+        try:
+            local_tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 class LastEpochCheckpoint(Callback):
     """Save the final model state under a stable, run-specific checkpoint name."""
 
@@ -29,8 +105,10 @@ class LastEpochCheckpoint(Callback):
         self.checkpoint_path = Path(checkpoints_dir) / f"{run_name}-last.ckpt"
 
     def on_train_end(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
-        self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-        trainer.save_checkpoint(str(self.checkpoint_path))
+        _stage_and_copy(
+            self.checkpoint_path,
+            lambda target: trainer.save_checkpoint(str(target)),
+        )
 
 
 def train_model(
@@ -57,6 +135,10 @@ def train_model(
 
     # Print configuration
     config.print_config()
+
+    # Verify storage/mount before checking individual files so a dropped Drive
+    # mount fails loudly instead of silently reporting missing CSVs.
+    _assert_storage_available(config.data_root)
 
     # Get paths
     paths = config.get_paths()
@@ -193,11 +275,17 @@ def train_model(
     print(f"✅ Last-epoch model saved: {last_epoch_checkpoint.checkpoint_path}")
 
     # Per-instance loss, C-proxy and EL2N ledgers, keyed by training CSV row
-    dynamics_path = dynamics_tracker.save(training_dynamics_path(paths["results_dir"], run_name))
+    dynamics_path = _stage_and_copy(
+        training_dynamics_path(paths["results_dir"], run_name),
+        dynamics_tracker.save,
+    )
     print(f"✅ Training dynamics saved: {dynamics_path}")
 
     # Every presentation of every group, plus per-article gradient sums by role
-    log_path = presentation_logger.save(presentation_log_path(paths["results_dir"], run_name))
+    log_path = _stage_and_copy(
+        presentation_log_path(paths["results_dir"], run_name),
+        presentation_logger.save,
+    )
     print(f"✅ Presentation log saved: {log_path}")
 
     if return_trainer:
@@ -417,6 +505,8 @@ def train_runs(
         print(f"TRAINING [{i}/{len(runs)}]: {run_name}")
         print(f"{'='*70}")
 
+        _assert_storage_available(model_config.data_root)
+
         if skip_existing:
             existing = skip_or_prepare_run(model_config, run_name)
             if existing:
@@ -434,6 +524,8 @@ def train_runs(
                 print(f"⚠️ Skipped {run_name} (missing data files)")
                 failed_models.append(run_name)
 
+        except StorageUnavailableError:
+            raise
         except Exception as e:
             print(f"❌ Failed to train {run_name}: {e}")
             import traceback
