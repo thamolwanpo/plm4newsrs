@@ -21,7 +21,7 @@
 #   FLAG_LEVELS  flag levels of the retrain models, e.g. "flag_050" (default: all but 100)
 #   NUM_SEEDS    seeds per file (default: 3)
 
-POISON_SETS="${POISON_SETS:-A_r0.5_s1 A_r0.5_s2 A_r0.5_s3}"
+POISON_SETS="${POISON_SETS:-A_r0.5_s1 A_r0.5_s2 A_r0.5_s3 A_r0.5_s4 A_r0.5_s5}"
 
 if [ -n "${DRIVE_ROOT:-}" ]; then
     export DRIVE_ROOT
@@ -33,14 +33,14 @@ mkdir -p "$LOG_DIR"
 GLOBAL_LOG="$LOG_DIR/batch_log_$(date +%Y%m%d_%H%M%S).txt"
 
 CONFIGS=(
-    # configs/experiments/naml/naml_bert_frozen_politifact.yaml
-    # configs/experiments/lstur/lstur_bert_frozen_politifact.yaml
-    # configs/experiments/nrms/nrms_bert_frozen_politifact.yaml
-    # configs/experiments/lightgcn/lightgcn_bert_frozen_politifact.yaml
-    configs/experiments/naml/naml_bert_frozen_gossipcop.yaml
-    configs/experiments/lstur/lstur_bert_frozen_gossipcop.yaml
-    configs/experiments/nrms/nrms_bert_frozen_gossipcop.yaml
-    configs/experiments/lightgcn/lightgcn_bert_frozen_gossipcop.yaml
+    configs/experiments/naml/naml_bert_frozen_politifact.yaml
+    configs/experiments/lstur/lstur_bert_frozen_politifact.yaml
+    configs/experiments/nrms/nrms_bert_frozen_politifact.yaml
+    configs/experiments/lightgcn/lightgcn_bert_frozen_politifact.yaml
+    # configs/experiments/naml/naml_bert_frozen_gossipcop.yaml
+    # configs/experiments/lstur/lstur_bert_frozen_gossipcop.yaml
+    # configs/experiments/nrms/nrms_bert_frozen_gossipcop.yaml
+    # configs/experiments/lightgcn/lightgcn_bert_frozen_gossipcop.yaml
 )
 
 EXTRA_ARGS=()
